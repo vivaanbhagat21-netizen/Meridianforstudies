@@ -16,6 +16,12 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { exec, execFile, spawn } from "node:child_process";
 import { macProcessMatches } from "./macProcesses.mjs";
+import {
+  getMacTrayMenuKey,
+  getMacTrayModeLabel,
+  getMacTrayTitle,
+  getMacTrayTooltip
+} from "./macTray.mjs";
 import { decryptJson, encryptJson, hashPassword, verifyPassword } from "./crypto.mjs";
 import { crawlAcademicPage } from "./crawlPage.mjs";
 import {
@@ -126,6 +132,8 @@ let focusState = {
   blockedApps: [],
   blockedSites: []
 };
+let macFocusSessionActive = false;
+let lastMacTrayMenuKey = null;
 
 function dataDir() {
   return app.getPath("userData");
@@ -538,9 +546,11 @@ function tickFocus() {
   broadcastFocus("focus:tick", { ...focusState });
   if (focusState.mode !== "stopwatch" && focusState.remainingMs <= 0) {
     focusState.running = false;
+    macFocusSessionActive = false;
     notify("Focus Timer complete", "Your focus session is complete. Take a short break.");
     broadcastFocus("focus:tick", { ...focusState });
   }
+  syncMacTray();
   if (focusState.blockedApps?.length && process.platform === "darwin") {
     execFile("/bin/ps", ["-axo", "pid=,comm="], (error, stdout) => {
       if (error || !focusState.running) return;
@@ -591,14 +601,142 @@ function tickFocus() {
   }
 }
 
+function createMacTrayImage() {
+  const oneXPath = resolveExternalIconPath("trayTemplate.png") || path.join(__dirname, "trayTemplate.png");
+  const twoXPath = resolveExternalIconPath("trayTemplate@2x.png") || path.join(__dirname, "trayTemplate@2x.png");
+  const image = nativeImage.createEmpty();
+  if (fs.existsSync(oneXPath)) {
+    image.addRepresentation({ scaleFactor: 1.0, buffer: fs.readFileSync(oneXPath) });
+  }
+  if (fs.existsSync(twoXPath)) {
+    image.addRepresentation({ scaleFactor: 2.0, buffer: fs.readFileSync(twoXPath) });
+  }
+  if (image.isEmpty()) {
+    const fallbackPath = path.join(__dirname, "icon.png");
+    const fallback = nativeImage.createFromPath(fallbackPath);
+    fallback.setTemplateImage(true);
+    return fallback;
+  }
+  image.setTemplateImage(true);
+  return image;
+}
+
+function setMacDockIcon() {
+  if (process.platform !== "darwin" || app.isPackaged || !app.dock) return;
+  const dockPath = resolveExternalIconPath("icon-mac.png") || path.join(__dirname, "icon-mac.png");
+  if (fs.existsSync(dockPath)) {
+    try {
+      const dockImage = nativeImage.createFromPath(dockPath);
+      if (!dockImage.isEmpty()) app.dock.setIcon(dockImage);
+    } catch (err) {
+      logEvent("WARN", "Failed to set macOS dock icon", err?.message || err);
+    }
+  }
+}
+
+function startMacFocusPreset(mode, remainingMs) {
+  focusState = {
+    ...focusState,
+    active: true,
+    mode,
+    remainingMs,
+    running: true
+  };
+  macFocusSessionActive = true;
+  broadcastFocus("focus:tick", { ...focusState });
+  syncMacTray();
+}
+
+function buildMacTrayMenu() {
+  const modeLabel = getMacTrayModeLabel(focusState.mode);
+  const hasVisibleSession = focusState.active && (focusState.running || (macFocusSessionActive && focusState.remainingMs > 0));
+  const items = [{ label: "Open Meredian", click: showHelm }, { type: "separator" }];
+
+  if (hasVisibleSession) {
+    items.push({
+      label: focusState.running ? `Pause ${modeLabel}` : `Resume ${modeLabel}`,
+      click: () => {
+        focusState = { ...focusState, active: true, running: !focusState.running };
+        macFocusSessionActive = true;
+        broadcastFocus("focus:tick", { ...focusState });
+        syncMacTray();
+      }
+    });
+    items.push({
+      label: "Reset Focus Timer",
+      click: () => {
+        const defaultMs = focusState.mode === "pomodoro" ? 25 * 60 * 1000 : focusState.mode === "timer" ? 50 * 60 * 1000 : 0;
+        focusState = { ...focusState, active: true, remainingMs: defaultMs, running: false };
+        macFocusSessionActive = false;
+        broadcastFocus("focus:tick", { ...focusState });
+        syncMacTray();
+      }
+    });
+    items.push({
+      label: "Pop Out Floating Timer",
+      click: () => {
+        createFocusWidgetWindow();
+      }
+    });
+  } else {
+    items.push(
+      { label: "Start Pomodoro (25 min)", click: () => startMacFocusPreset("pomodoro", 25 * 60 * 1000) },
+      { label: "Start Deep Block (50 min)", click: () => startMacFocusPreset("timer", 50 * 60 * 1000) },
+      { label: "Start Stopwatch", click: () => startMacFocusPreset("stopwatch", 0) }
+    );
+  }
+
+  items.push(
+    { type: "separator" },
+    {
+      label: "Restart Meredian",
+      click: () => {
+        isQuitting = true;
+        app.relaunch();
+        app.exit(0);
+      }
+    },
+    {
+      label: "Quit",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  );
+
+  return Menu.buildFromTemplate(items);
+}
+
+function syncMacTray() {
+  if (process.platform !== "darwin" || !tray) return;
+  try {
+    const title = getMacTrayTitle(focusState, macFocusSessionActive);
+    tray.setTitle(title, { fontType: "monospacedDigit" });
+    tray.setToolTip(getMacTrayTooltip(focusState, macFocusSessionActive));
+    const menuKey = getMacTrayMenuKey(focusState, macFocusSessionActive);
+    if (menuKey !== lastMacTrayMenuKey) {
+      lastMacTrayMenuKey = menuKey;
+      tray.setContextMenu(buildMacTrayMenu());
+    }
+  } catch (err) {
+    logEvent("WARN", "Failed to update macOS menu bar tray", err?.message || err);
+  }
+}
+
 function createTray() {
+  if (process.platform === "darwin") {
+    tray = new Tray(createMacTrayImage());
+    lastMacTrayMenuKey = null;
+    syncMacTray();
+    return;
+  }
   const trayPath = path.join(__dirname, "tray.png");
   const image = fs.existsSync(trayPath)
     ? nativeImage.createFromPath(trayPath)
     : nativeImage.createFromPath(path.join(__dirname, "icon.png"));
-  if (process.platform === "darwin") image.setTemplateImage(true);
   tray = new Tray(image);
-  tray.setToolTip(process.platform === "darwin" ? "Meredian · Cmd+Option+M" : "Meredian · Ctrl+Alt+M");
+  tray.setToolTip("Meredian · Ctrl+Alt+M");
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open Meredian", click: showHelm },
@@ -633,6 +771,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     if (process.platform === "darwin") {
+      setMacDockIcon();
       Menu.setApplicationMenu(Menu.buildFromTemplate([
         { role: "appMenu" },
         { role: "editMenu" },
@@ -814,6 +953,9 @@ ipcMain.handle("auth:change-password", (_e, payload) => {
 ipcMain.handle("auth:logout", () => {
   session = null;
   focusState.active = false;
+  focusState.running = false;
+  macFocusSessionActive = false;
+  syncMacTray();
   return true;
 });
 
@@ -927,7 +1069,13 @@ ipcMain.handle("focus:get", () => {
 
 ipcMain.handle("focus:set", (_e, next) => {
   focusState = { ...focusState, ...next };
+  if (focusState.running) {
+    macFocusSessionActive = true;
+  } else if (!focusState.active || (focusState.mode !== "stopwatch" && focusState.remainingMs <= 0)) {
+    macFocusSessionActive = false;
+  }
   broadcastFocus("focus:tick", { ...focusState });
+  syncMacTray();
   return focusState;
 });
 

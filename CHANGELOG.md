@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 — macOS App Icon & Menu Bar Focus Timer
+
+- Added a native high-resolution macOS `.icns` app icon (`electron/icon.icns`) and dev Dock icon so macOS uses the Meridian logo instead of the default Electron icon.
+- Replaced the opaque macOS menu bar icon with a crisp Retina transparent template compass mark (`trayTemplate.png` / `trayTemplate@2x.png`) that adapts automatically between pure white (dark mode) and pure black (light mode).
+- Integrated the Focus Timer directly into the macOS menu bar beside the logo with monospaced countdown/stopwatch digits, tooltip status, and quick Start/Pause/Resume/Reset/Pop Out controls.
+- Kept all Windows icons, tray behavior, and packaging unchanged.
+
 ## 1.1.1 — Toddle Crawl Fixes
 
 - Read Toddle assignment rows across Upcoming, Overdue, and No due date tabs.

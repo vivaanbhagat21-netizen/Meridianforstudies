@@ -1,7 +1,7 @@
 {
   "name": "meredian",
   "productName": "Meredian",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Meredian — a Windows academic operating extension for IB and school students.",
   "author": "Meredian",
   "main": "electron/main.mjs",
@@ -54,7 +54,11 @@
     "asarUnpack": [
       "electron/icon.ico",
       "electron/icon.png",
-      "electron/tray.png"
+      "electron/tray.png",
+      "electron/icon.icns",
+      "electron/icon-mac.png",
+      "electron/trayTemplate.png",
+      "electron/trayTemplate@2x.png"
     ],
     "win": {
       "target": [
@@ -75,6 +79,7 @@
     },
     "mac": {
       "category": "public.app-category.education",
+      "icon": "electron/icon.icns",
       "target": [
         "dmg",
         "zip"
