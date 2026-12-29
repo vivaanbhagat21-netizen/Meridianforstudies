@@ -45,7 +45,7 @@ jobs:
   mac:
     if: github.event_name == 'workflow_dispatch'
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
